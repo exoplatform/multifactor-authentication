@@ -1,7 +1,6 @@
 package org.exoplatform.mfa.filter;
 
 import java.io.IOException;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -25,6 +24,7 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.web.filter.Filter;
+import org.exoplatform.web.security.RedirectUrlValidator;
 
 public class MfaFilter implements Filter {
   
@@ -62,13 +62,10 @@ public class MfaFilter implements Filter {
         httpServletResponse.sendRedirect(MFA_URI + "?initialUri=" + encodedInitialUri);
         return;
       } else if (!shouldAuthenticateFromSession(session) && requestUri.startsWith(MFA_URI)) {
+        // The page returns to an address of the platform after the code. The parameter needs no
+        // other decoding: getParameter gives back the address as it was before the encoding above.
         String initialUri = httpServletRequest.getParameter("initialUri");
-        if (StringUtils.isBlank(initialUri)) {
-            initialUri = "/";
-        } else {
-            initialUri = URLDecoder.decode(initialUri, StandardCharsets.UTF_8);
-        }
-        httpServletResponse.sendRedirect(initialUri);
+        httpServletResponse.sendRedirect(RedirectUrlValidator.sanitizeInitialURI(httpServletRequest, initialUri));
         return;
       }
     }
