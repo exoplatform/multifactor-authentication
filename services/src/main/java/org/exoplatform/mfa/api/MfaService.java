@@ -169,9 +169,11 @@ public class MfaService {
   }
 
   public void deleteProtectedNavigations(String navigation) {
-    saveProtectedNavigations(readList(MFA_PROTECTED_NAVIGATIONS, defaultProtectedNavigations).stream()
-                                                                                             .filter(nav -> !nav.equals(navigation))
-                                                                                             .collect(Collectors.joining(",")));
+    // Read past the cache, which can be behind the store: the whole list is saved
+    SettingValue<?> storedValue = settingService.getFromStore(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_NAVIGATIONS);
+    saveProtectedNavigations(splitList(valueOrDefault(storedValue, defaultProtectedNavigations)).stream()
+                                                                                                .filter(nav -> !nav.equals(navigation))
+                                                                                                .collect(Collectors.joining(",")));
   }
 
   public List<MfaNavigations> getProtectedNavigations() {
@@ -186,20 +188,29 @@ public class MfaService {
   }
 
   private List<String> readList(String key, String defaultValue) {
-    return Arrays.stream(readSetting(key, defaultValue).split(",")).filter(s -> !s.isEmpty()).collect(Collectors.toList());
+    return splitList(readSetting(key, defaultValue));
   }
 
   /**
-   * Reads the setting at each use: the settings are cached, and a save made on
-   * any server evicts the cached value on all of them. A read that fails raises
-   * an exception, so that it is never taken for a setting that isn't stored.
+   * Reads the setting at each use through the cache of the settings. A save
+   * evicts the value on its server and invalidates it asynchronously on the
+   * other ones: a load in flight there can keep the former value until the entry
+   * expires. A read that fails raises an exception, so that it is never taken
+   * for a setting that isn't stored.
    *
    * @param key the setting key
    * @param defaultValue the value of the configuration, when nothing is stored
    * @return the stored value, even empty, or the default one
    */
   private String readSetting(String key, String defaultValue) {
-    SettingValue<?> settingValue = settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, key);
-    return settingValue == null ? defaultValue : settingValue.getValue().toString();
+    return valueOrDefault(settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, key), defaultValue);
+  }
+
+  private String valueOrDefault(SettingValue<?> settingValue, String defaultValue) {
+    return settingValue == null || settingValue.getValue() == null ? defaultValue : settingValue.getValue().toString();
+  }
+
+  private List<String> splitList(String value) {
+    return Arrays.stream(value.split(",")).filter(s -> !s.isEmpty()).collect(Collectors.toList());
   }
 }

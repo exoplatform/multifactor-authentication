@@ -82,6 +82,7 @@ public class MfaServiceTest {
     Answer<SettingValue<?>> readStore = invocation -> storedSettings.get(invocation.<String> getArgument(2));
     doAnswer(readStore).when(settingService).get(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
     doAnswer(readStore).when(settingService).getOrThrow(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
+    doAnswer(readStore).when(settingService).getFromStore(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
     initParams = new InitParams();
     ValueParam protectedGroupNavigations = new ValueParam();
     protectedGroupNavigations.setName("protectedGroupNavigations");
@@ -419,6 +420,10 @@ public class MfaServiceTest {
                                                                       .getOrThrow(eq(Context.GLOBAL),
                                                                                   eq(Scope.GLOBAL),
                                                                                   anyString());
+    doThrow(new IllegalStateException("The setting could not be read")).when(settingService)
+                                                                      .getFromStore(eq(Context.GLOBAL),
+                                                                                    eq(Scope.GLOBAL),
+                                                                                    anyString());
     Identity identity = memberOf("/platform/administrators");
 
     assertThrows(IllegalStateException.class, () -> mfaService.isProtectedUri("/portal/dw"));
@@ -426,6 +431,28 @@ public class MfaServiceTest {
     assertThrows(IllegalStateException.class,
                  () -> mfaService.deleteProtectedNavigations("/portal/g/:platform:administrators"));
     verify(settingService, never()).set(any(), any(), any(), any());
+  }
+
+  @Test
+  public void testRemovalSavesTheListOfTheStore() {
+    doReturn(new SettingValue<>("/portal/dw/finance,/portal/dw/hr")).when(settingService)
+                                                                   .getOrThrow(Context.GLOBAL,
+                                                                               Scope.GLOBAL,
+                                                                               "protectedGroupNavigations");
+    storedSettings.put("protectedGroupNavigations", new SettingValue<>("/portal/dw/hr,/portal/dw/legal"));
+
+    mfaService.deleteProtectedNavigations("/portal/dw/hr");
+
+    assertEquals("/portal/dw/legal", storedSettings.get("protectedGroupNavigations").getValue());
+  }
+
+  @Test
+  public void testRemovalTakesAValueStoredWithoutTextAsAbsent() {
+    storedSettings.put("protectedGroupNavigations", new SettingValue<String>(null));
+
+    mfaService.deleteProtectedNavigations("/portal/dw/hr");
+
+    assertEquals("/portal/g/:platform:administrators", storedSettings.get("protectedGroupNavigations").getValue());
   }
 
   private MfaService newService() {
