@@ -45,7 +45,7 @@
 </template>
 
 <script>
-import {getProtectedNavigations} from '../multiFactorServices';
+import {changeSettings, getProtectedNavigations} from '../multiFactorServices';
 export default {
   data: () => ({
     drawer: false,
@@ -91,7 +91,7 @@ export default {
       for (const navId of this.navigationsGroup) {
         this.savedNavigationsGroup.push(navId);
       }
-      return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/mfa/saveProtectedNavigations `, {
+      return changeSettings(`${eXo.env.portal.context}/${eXo.env.portal.rest}/mfa/saveProtectedNavigations `, {
         method: 'POST',
         credentials: 'include',
         headers: {

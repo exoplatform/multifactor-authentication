@@ -3,7 +3,6 @@ package org.exoplatform.mfa.filter;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,6 +19,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.mfa.api.MfaService;
+import org.exoplatform.mfa.util.MfaSessionUtils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.security.ConversationState;
@@ -51,7 +51,7 @@ public class MfaFilter implements Filter {
     String requestUri = httpServletRequest.getRequestURI();
     if (httpServletRequest.getRemoteUser() != null && mfaService.isMfaFeatureActivated() && (mfaService.isProtectedUri(requestUri)
         || mfaService.currentUserIsInProtectedGroup(ConversationState.getCurrent().getIdentity()))) {
-      if (shouldAuthenticateFromSession(session) && excludedUrls.stream().noneMatch(requestUri::startsWith)) {
+      if (!MfaSessionUtils.isCodeGiven(session) && excludedUrls.stream().noneMatch(requestUri::startsWith)) {
         LOG.debug("Mfa Filter must redirect on page to fill token");
         String queryString = httpServletRequest.getQueryString();
         String fullUri = requestUri;
@@ -61,7 +61,7 @@ public class MfaFilter implements Filter {
         String encodedInitialUri = URLEncoder.encode(fullUri, StandardCharsets.UTF_8);
         httpServletResponse.sendRedirect(MFA_URI + "?initialUri=" + encodedInitialUri);
         return;
-      } else if (!shouldAuthenticateFromSession(session) && requestUri.startsWith(MFA_URI)) {
+      } else if (MfaSessionUtils.isCodeGiven(session) && requestUri.startsWith(MFA_URI)) {
         // The page returns to an address of the platform after the code. The parameter needs no
         // other decoding: getParameter gives back the address as it was before the encoding above.
         String initialUri = httpServletRequest.getParameter("initialUri");
@@ -71,13 +71,5 @@ public class MfaFilter implements Filter {
     }
     chain.doFilter(request, response);
 
-  }
-
-  private boolean shouldAuthenticateFromSession(HttpSession session) {
-    if (session.getAttribute("mfaValidated") == null) return true;
-    if (!(boolean) session.getAttribute("mfaValidated")) return true;
-    Instant expiration = (Instant)session.getAttribute("mfaExpiration");
-    return expiration != null &&
-        expiration.isBefore(Instant.now());
   }
 }
