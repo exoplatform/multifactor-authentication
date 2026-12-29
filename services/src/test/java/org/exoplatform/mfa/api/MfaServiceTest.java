@@ -2,24 +2,38 @@ package org.exoplatform.mfa.api;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.stubbing.Answer;
 
 import org.exoplatform.commons.api.settings.ExoFeatureService;
 import org.exoplatform.commons.api.settings.SettingService;
+import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
 import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.container.xml.InitParams;
@@ -34,7 +48,11 @@ import org.exoplatform.services.security.MembershipEntry;
 
 public class MfaServiceTest {
 
-  private MfaService mfaService;
+  private MfaService                         mfaService;
+
+  private final Map<String, SettingValue<?>> storedSettings = new HashMap<>();
+
+  private InitParams                         initParams;
 
   @Mock
   MfaStorage         mfaStorage;
@@ -57,9 +75,14 @@ public class MfaServiceTest {
     settingService = mock(SettingService.class);
     listenerService = mock(ListenerService.class);
     doNothing().when(listenerService).broadcast(any());
-    when(settingService.get(Context.GLOBAL, Scope.GLOBAL, "mfaSystem")).thenReturn(null);
-    when(settingService.get(Context.GLOBAL, Scope.GLOBAL, "protectedGroups")).thenReturn(null);
-    InitParams initParams = new InitParams();
+    doAnswer(invocation -> {
+      storedSettings.put(invocation.getArgument(2), invocation.getArgument(3));
+      return null;
+    }).when(settingService).set(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString(), any());
+    Answer<SettingValue<?>> readStore = invocation -> storedSettings.get(invocation.<String> getArgument(2));
+    doAnswer(readStore).when(settingService).get(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
+    doAnswer(readStore).when(settingService).getOrThrow(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
+    initParams = new InitParams();
     ValueParam protectedGroupNavigations = new ValueParam();
     protectedGroupNavigations.setName("protectedGroupNavigations");
     protectedGroupNavigations.setValue("/portal/g/:platform:administrators");
@@ -76,7 +99,7 @@ public class MfaServiceTest {
     initParams.addParam(mfaSystem);
 
     mfaStorage = mock(MfaStorage.class);
-    this.mfaService = new MfaService(initParams, mfaStorage, featureService, settingService, listenerService);
+    this.mfaService = newService();
   }
 
   @Test
@@ -315,5 +338,110 @@ public class MfaServiceTest {
     assertTrue(this.mfaService.getAvailableMfaSystems().stream().anyMatch(s -> s.equals("type2")));
     assertTrue(this.mfaService.getAvailableMfaSystems().stream().anyMatch(s -> s.equals("type3")));
 
+  }
+
+  @Test
+  public void testProtectedGroupsSavedOnOneServerApplyOnTheOthers() {
+    MfaService otherServer = newService();
+    Identity identity = memberOf("/platform/rewarding");
+    assertFalse(otherServer.currentUserIsInProtectedGroup(identity));
+
+    mfaService.saveProtectedGroups("/platform/rewarding");
+
+    assertTrue(otherServer.currentUserIsInProtectedGroup(identity));
+  }
+
+  @Test
+  public void testProtectedNavigationsChangedOnOneServerApplyOnTheOthers() {
+    MfaService otherServer = newService();
+    assertFalse(otherServer.isProtectedUri("/portal/dw/finance"));
+
+    mfaService.saveProtectedNavigations("/portal/dw/finance,/portal/dw/hr");
+    assertTrue(otherServer.isProtectedUri("/portal/dw/finance"));
+    assertTrue(otherServer.isProtectedUri("/portal/dw/hr"));
+
+    mfaService.deleteProtectedNavigations("/portal/dw/finance");
+    assertFalse(otherServer.isProtectedUri("/portal/dw/finance"));
+    assertTrue(otherServer.isProtectedUri("/portal/dw/hr"));
+  }
+
+  @Test
+  public void testMfaSystemChangedOnOneServerAppliesOnTheOthers() {
+    MfaService otherServer = newService();
+    MfaSystemService otp = addSystem("OTP", mfaService, otherServer);
+    MfaSystemService type1 = addSystem("type1", mfaService, otherServer);
+    assertEquals("OTP", otherServer.getMfaSystem());
+    assertSame(otp, otherServer.getMfaSystemService());
+
+    assertTrue(mfaService.setMfaSystem("type1"));
+
+    assertEquals("type1", otherServer.getMfaSystem());
+    assertSame(type1, otherServer.getMfaSystemService());
+  }
+
+  @Test
+  public void testRemovedNavigationStaysRemovedAfterARestart() {
+    mfaService.saveProtectedNavigations("/portal/dw/finance,/portal/dw/hr,/portal/dw/legal");
+
+    mfaService.deleteProtectedNavigations("/portal/dw/hr");
+
+    MfaService restarted = newService();
+    assertFalse(restarted.isProtectedUri("/portal/dw/hr"));
+    assertTrue(restarted.isProtectedUri("/portal/dw/finance"));
+    assertTrue(restarted.isProtectedUri("/portal/dw/legal"));
+  }
+
+  @Test
+  public void testRemovingTheLastNavigationLeavesNoneAfterARestart() {
+    mfaService.deleteProtectedNavigations("/portal/g/:platform:administrators");
+
+    MfaService restarted = newService();
+    assertTrue(restarted.getProtectedNavigations().isEmpty());
+    assertFalse(restarted.isProtectedUri("/portal/g/:platform:administrators/page1"));
+  }
+
+  @Test
+  public void testEmptyValuesStoredAfterARestart() {
+    mfaService.saveProtectedGroups("");
+    mfaService.saveProtectedNavigations("");
+    storedSettings.put("mfaSystem", new SettingValue<>(""));
+
+    MfaService restarted = newService();
+    assertTrue(restarted.getProtectedGroups().isEmpty());
+    assertTrue(restarted.getProtectedNavigations().isEmpty());
+    assertEquals("OTP", restarted.getMfaSystem());
+  }
+
+  @Test
+  public void testFailedReadRaisesAndRemovesNothing() {
+    doReturn(null).when(settingService).get(eq(Context.GLOBAL), eq(Scope.GLOBAL), anyString());
+    doThrow(new IllegalStateException("The setting could not be read")).when(settingService)
+                                                                      .getOrThrow(eq(Context.GLOBAL),
+                                                                                  eq(Scope.GLOBAL),
+                                                                                  anyString());
+    Identity identity = memberOf("/platform/administrators");
+
+    assertThrows(IllegalStateException.class, () -> mfaService.isProtectedUri("/portal/dw"));
+    assertThrows(IllegalStateException.class, () -> mfaService.currentUserIsInProtectedGroup(identity));
+    assertThrows(IllegalStateException.class,
+                 () -> mfaService.deleteProtectedNavigations("/portal/g/:platform:administrators"));
+    verify(settingService, never()).set(any(), any(), any(), any());
+  }
+
+  private MfaService newService() {
+    return new MfaService(initParams, mfaStorage, featureService, settingService, listenerService);
+  }
+
+  private Identity memberOf(String group) {
+    return new Identity("john", Collections.singletonList(new MembershipEntry(group, "member")));
+  }
+
+  private MfaSystemService addSystem(String type, MfaService... services) {
+    MfaSystemService system = mock(MfaSystemService.class);
+    when(system.getType()).thenReturn(type);
+    MfaSystemComponentPlugin componentPlugin = mock(MfaSystemComponentPlugin.class);
+    when(componentPlugin.getMfaSystemService()).thenReturn(system);
+    Arrays.stream(services).forEach(service -> service.addConnector(componentPlugin));
+    return system;
   }
 }

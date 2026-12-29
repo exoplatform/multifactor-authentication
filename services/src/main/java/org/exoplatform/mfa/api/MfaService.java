@@ -32,15 +32,15 @@ public class MfaService {
 
   private static final String                   MFA_PROTECTED_NAVIGATIONS = "protectedGroupNavigations";
 
-  private String                                mfaSystem;
+  private final String                          defaultMfaSystem;
 
   private ExoFeatureService                     featureService;
 
   private SettingService                        settingService;
 
-  private List<String>                          protectedNavigations      = new ArrayList<>();
+  private final String                          defaultProtectedNavigations;
 
-  private List<String>                          protectedGroups;
+  private final String                          defaultProtectedGroups;
 
   private MfaStorage                            mfaStorage;
 
@@ -58,38 +58,11 @@ public class MfaService {
     this.featureService = featureService;
     this.settingService = settingService;
     this.listenerService = listenerService;
-
-    String protectedGroupNavigationsValue = "";
-    if (settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_NAVIGATIONS) != null) {
-      protectedGroupNavigationsValue = settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_NAVIGATIONS)
-                                                     .getValue()
-                                                     .toString();
-    } else {
-      protectedGroupNavigationsValue = initParams.getValueParam(MFA_PROTECTED_NAVIGATIONS).getValue();
-    }
-    if (protectedGroupNavigationsValue.isEmpty()) {
-      this.protectedNavigations = new ArrayList<>();
-    } else {
-      this.protectedNavigations = Arrays.asList(protectedGroupNavigationsValue.split(","));
-    }
-
-    String protectedGroupsValue = "";
-    if (settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_GROUPS) != null) {
-      protectedGroupsValue = settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_GROUPS).getValue().toString();
-    } else {
-      protectedGroupsValue = initParams.getValueParam(MFA_PROTECTED_GROUPS).getValue();
-    }
-    this.protectedGroups = Arrays.stream(protectedGroupsValue.split(",")).filter(s -> !s.isEmpty()).collect(Collectors.toList());
-
-    mfaSystemServices = new HashMap<>();
-    if (settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_SYSTEM_SETTING) != null
-        && !settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_SYSTEM_SETTING).getValue().toString().isEmpty()) {
-      this.mfaSystem = settingService.get(Context.GLOBAL, Scope.GLOBAL, MFA_SYSTEM_SETTING).getValue().toString();
-    } else {
-      this.mfaSystem = initParams.getValueParam(MFA_SYSTEM_SETTING).getValue();
-    }
     this.mfaStorage = mfaStorage;
-    mfaSystemServices = new HashMap<>();
+    this.mfaSystemServices = new HashMap<>();
+    this.defaultProtectedNavigations = initParams.getValueParam(MFA_PROTECTED_NAVIGATIONS).getValue();
+    this.defaultProtectedGroups = initParams.getValueParam(MFA_PROTECTED_GROUPS).getValue();
+    this.defaultMfaSystem = initParams.getValueParam(MFA_SYSTEM_SETTING).getValue();
   }
 
   public MfaSystemService getMfaSystemService(String type) {
@@ -101,20 +74,20 @@ public class MfaService {
   }
 
   public boolean isProtectedUri(String requestUri) {
-    return protectedNavigations.stream().anyMatch(requestUri::contains);
-
+    return readList(MFA_PROTECTED_NAVIGATIONS, defaultProtectedNavigations).stream().anyMatch(requestUri::contains);
   }
 
   public boolean currentUserIsInProtectedGroup(Identity identity) {
-    return protectedGroups.stream().anyMatch(identity::isMemberOf);
+    return getProtectedGroups().stream().anyMatch(identity::isMemberOf);
   }
 
   public String getMfaSystem() {
-    return this.mfaSystem;
+    String mfaSystem = readSetting(MFA_SYSTEM_SETTING, defaultMfaSystem);
+    return mfaSystem.isEmpty() ? defaultMfaSystem : mfaSystem;
   }
 
   public MfaSystemService getMfaSystemService() {
-    return this.mfaSystemServices.get(mfaSystem).getMfaSystemService();
+    return this.mfaSystemServices.get(getMfaSystem()).getMfaSystemService();
   }
 
   public boolean addRevocationRequest(String username, String mfaType) {
@@ -172,7 +145,6 @@ public class MfaService {
   public boolean setMfaSystem(String mfaSystem) {
     if (mfaSystemServices.containsKey(mfaSystem)) {
       settingService.set(Context.GLOBAL, Scope.GLOBAL, MFA_SYSTEM_SETTING, new SettingValue<>(mfaSystem));
-      this.mfaSystem = mfaSystem;
       return true;
     } else {
       return false;
@@ -186,39 +158,48 @@ public class MfaService {
 
   public void saveProtectedGroups(String groups) {
     settingService.set(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_GROUPS, new SettingValue<>(groups));
-    if (groups.isEmpty()) {
-      this.protectedGroups = new ArrayList<>();
-    } else {
-      this.protectedGroups = Arrays.asList(groups.split(","));
-    }
   }
 
   public List<String> getProtectedGroups() {
-    return this.protectedGroups;
+    return readList(MFA_PROTECTED_GROUPS, defaultProtectedGroups);
   }
 
   public void saveProtectedNavigations(String navigations) {
     settingService.set(Context.GLOBAL, Scope.GLOBAL, MFA_PROTECTED_NAVIGATIONS, new SettingValue<>(navigations));
-    if (navigations.isEmpty()) {
-      this.protectedNavigations = new ArrayList<>();
-    } else {
-      this.protectedNavigations = Arrays.asList(navigations.split(","));
-    }
   }
 
   public void deleteProtectedNavigations(String navigation) {
-    this.protectedNavigations = this.protectedNavigations.stream()
-                                                         .filter(nav -> !nav.equals(navigation))
-                                                         .collect(Collectors.toList());
+    saveProtectedNavigations(readList(MFA_PROTECTED_NAVIGATIONS, defaultProtectedNavigations).stream()
+                                                                                             .filter(nav -> !nav.equals(navigation))
+                                                                                             .collect(Collectors.joining(",")));
   }
 
   public List<MfaNavigations> getProtectedNavigations() {
+    List<String> protectedNavigations = readList(MFA_PROTECTED_NAVIGATIONS, defaultProtectedNavigations);
     List<MfaNavigations> mfaNavigations = new LinkedList<>();
-    for (int i = 0; i < this.protectedNavigations.size(); i++) {
+    for (int i = 0; i < protectedNavigations.size(); i++) {
       MfaNavigations mfaNavigations1 = new MfaNavigations();
-      mfaNavigations1.setId(this.protectedNavigations.get(i));
+      mfaNavigations1.setId(protectedNavigations.get(i));
       mfaNavigations.add(mfaNavigations1);
     }
     return mfaNavigations;
+  }
+
+  private List<String> readList(String key, String defaultValue) {
+    return Arrays.stream(readSetting(key, defaultValue).split(",")).filter(s -> !s.isEmpty()).collect(Collectors.toList());
+  }
+
+  /**
+   * Reads the setting at each use: the settings are cached, and a save made on
+   * any server evicts the cached value on all of them. A read that fails raises
+   * an exception, so that it is never taken for a setting that isn't stored.
+   *
+   * @param key the setting key
+   * @param defaultValue the value of the configuration, when nothing is stored
+   * @return the stored value, even empty, or the default one
+   */
+  private String readSetting(String key, String defaultValue) {
+    SettingValue<?> settingValue = settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, key);
+    return settingValue == null ? defaultValue : settingValue.getValue().toString();
   }
 }
