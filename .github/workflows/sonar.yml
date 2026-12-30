@@ -4,8 +4,15 @@ on:
     branches: [ develop ]
   pull_request:
     branches:
+      - feature/maintenance
+      - feature/mips
       - develop
       - stable/*
+
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sonar-analysis:
     name: Analyse Project with SonarCloud 
