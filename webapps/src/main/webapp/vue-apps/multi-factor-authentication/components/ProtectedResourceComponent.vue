@@ -33,6 +33,7 @@
 </template>
 
 <script>
+import {changeSettings} from '../multiFactorServices';
 export default {
   data: () => ({
     itemsPerPageOptions: [20, 50, 100],
@@ -107,7 +108,7 @@ export default {
     },
     deleteNavigation() {
       this.loading = true;
-      return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/mfa/deleteNavigation`, {
+      return changeSettings(`${eXo.env.portal.context}/${eXo.env.portal.rest}/mfa/deleteNavigation`, {
         method: 'DELETE',
         credentials: 'include',
         body: this.selectedNavigationsGroup,

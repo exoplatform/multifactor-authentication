@@ -32,6 +32,7 @@ import org.exoplatform.mfa.api.MfaNavigations;
 import org.exoplatform.mfa.api.MfaService;
 import org.exoplatform.mfa.rest.entities.RevocationRequestEntity;
 import org.exoplatform.mfa.storage.dto.RevocationRequest;
+import org.exoplatform.mfa.util.MfaSessionUtils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.rest.resource.ResourceContainer;
@@ -41,6 +42,9 @@ import org.exoplatform.services.security.ConversationState;
 @Path("/mfa")
 @Tag(name = "/mfa", description = "Manage MFA (multifactor-authentication) operations")
 public class MfaRestService implements ResourceContainer {
+
+  /** Body of the 403 answered to a change asked before the code is given, read by the administration page */
+  public static final String CODE_REQUIRED = "MFA_CODE_REQUIRED";
 
   private MfaService       mfaService;
 
@@ -101,8 +105,13 @@ public class MfaRestService implements ResourceContainer {
           description = "Switch the Activated MFA System")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error"), })
-  public Response changeMfaFeatureActivation(@Parameter(description = "Switch the Activated MFA System to activated or deactivated", required = true) String status) {
+  public Response changeMfaFeatureActivation(@Context HttpServletRequest request,
+                                             @Parameter(description = "Switch the Activated MFA System to activated or deactivated", required = true) String status) {
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     mfaService.saveActiveFeature(status);
     return Response.ok().type(MediaType.TEXT_PLAIN).build();
   }
@@ -141,10 +150,15 @@ public class MfaRestService implements ResourceContainer {
   @Operation(summary = "Update a revocation request", method = "PUT", description = "Update a revocation request")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Response updateRevocationRequests(@Parameter(description = "RevocationRequest id", required = true) @PathParam("id") String id,
+  public Response updateRevocationRequests(@Context HttpServletRequest request,
+                                           @Parameter(description = "RevocationRequest id", required = true) @PathParam("id") String id,
                                            @Parameter(description = "RevocationRequest status confirm/cancel", required = true) @QueryParam("status") String status) {
 
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     RevocationRequest revocationRequest = mfaService.getRevocationRequestById(Long.parseLong(id));
     if (revocationRequest != null) {
       switch (status) {
@@ -188,8 +202,13 @@ public class MfaRestService implements ResourceContainer {
   @Operation(summary = "Change the MFA System", method = "PUT")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error"), })
-  public Response changeMfaSystem(@Parameter(description = "Change the MFA MFA System", required = true) String mfaSystem) {
+  public Response changeMfaSystem(@Context HttpServletRequest request,
+                                  @Parameter(description = "Change the MFA MFA System", required = true) String mfaSystem) {
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     if (mfaService.setMfaSystem(mfaSystem)) {
       return Response.ok().type(MediaType.TEXT_PLAIN).build();
     } else {
@@ -203,8 +222,13 @@ public class MfaRestService implements ResourceContainer {
   @Operation(summary = "set mfa groups", method = "POST", description = "set mfa groups")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Response saveProtectedGroups(@Parameter(description = "groups", required = true) String groups) {
+  public Response saveProtectedGroups(@Context HttpServletRequest request,
+                                      @Parameter(description = "groups", required = true) String groups) {
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     mfaService.saveProtectedGroups(groups);
     return Response.ok().entity("{\"groups\":\"" + groups + "\"}").build();
   }
@@ -244,8 +268,13 @@ public class MfaRestService implements ResourceContainer {
   @Operation(summary = "set mfa navigations", method = "POST", description = "set mfa navigations")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Response saveProtectedNavigations(@Parameter(description = "navigations", required = true) String navigations) {
+  public Response saveProtectedNavigations(@Context HttpServletRequest request,
+                                           @Parameter(description = "navigations", required = true) String navigations) {
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     mfaService.saveProtectedNavigations(navigations);
     return Response.ok().entity("{\"navigations\":\"" + navigations + "\"}").build();
   }
@@ -256,9 +285,28 @@ public class MfaRestService implements ResourceContainer {
   @Operation(summary = "Delete a navigation", method = "DELETE", description = "This delete the protected navigation")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
+      @ApiResponse(responseCode = "403", description = "The session has not given its code"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Response deleteNavigation(@Parameter(description = "navigation", required = true) String navigation) {
+  public Response deleteNavigation(@Context HttpServletRequest request,
+                                   @Parameter(description = "navigation", required = true) String navigation) {
+    if (isCodeMissing(request)) {
+      return codeRequired();
+    }
     mfaService.deleteProtectedNavigations(navigation);
     return Response.ok().build();
+  }
+
+  /**
+   * While the second factor is on, the settings are changed by a session that gave its code.
+   *
+   * @param request the request asking for the change
+   * @return true when the change is to be refused
+   */
+  private boolean isCodeMissing(HttpServletRequest request) {
+    return mfaService.isMfaFeatureActivated() && !MfaSessionUtils.isCodeGiven(request.getSession(false));
+  }
+
+  private Response codeRequired() {
+    return Response.status(Response.Status.FORBIDDEN).type(MediaType.TEXT_PLAIN).entity(CODE_REQUIRED).build();
   }
 }
