@@ -4,6 +4,13 @@ on:
     branches:
       - develop
       - stable/*
+      - feature/maintenance
+      - feature/mips
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pr-build:
     name: PR Build
