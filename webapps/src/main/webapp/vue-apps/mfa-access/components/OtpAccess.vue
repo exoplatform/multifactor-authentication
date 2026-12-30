@@ -41,6 +41,13 @@
             </button>
           </form>
           <div
+            v-if="invalidCode"
+            id="otpInvalidCode"
+            class="text-body error--text mt-2"
+            role="alert">
+            {{ $t('mfa.otp.access.token.invalid') }}
+          </div>
+          <div
             class="helpMessageClass mt-5 font-italic"
             v-if="screen === 'askToken'">
             {{ $t('mfa.otp.access.help.line1') }}<br>
@@ -64,6 +71,12 @@
   </v-app>
 </template>
 <script>
+// what an address of the platform can't hold, as on the sign-in page: a control character, a backslash,
+// %00, %0a, %0d or an encoded backslash
+// eslint-disable-next-line no-control-regex -- the control characters the server refuses
+const REFUSED_IN_ADDRESS = /[\u0000-\u001F\u007F-\u009F\\]|%(00|0a|0d|5c)/i;
+const ENCODED_SLASH = /%2f/i;
+
 export default {
   data() {
     return {
@@ -71,6 +84,7 @@ export default {
       screen: '',
       secret: '',
       secretSrc: '',
+      invalidCode: false,
     };
   },
   mounted() {
@@ -86,6 +100,24 @@ export default {
       const uri = window.location.search.substring(1);
       const params = new URLSearchParams(uri);
       return params.get(paramName);
+    },
+    // the rule of the sign-in page: an address of the platform, else its home page. Unlike on that page,
+    // an encoded slash is accepted in the parameters of the address, not before them.
+    toPlatformAddress(address) {
+      const home = eXo.env.portal.context;
+      const value = address?.trim();
+      if (!value || !value.startsWith('/') || value.startsWith('//') || REFUSED_IN_ADDRESS.test(value)) {
+        return home;
+      }
+      // the parameters start at a "?" that no "#" precedes
+      const separator = value.search(/[?#]/);
+      if (ENCODED_SLASH.test(value[separator] === '?' ? value.slice(0, separator) : value)) {
+        return home;
+      }
+      const url = new URL(value, window.location.origin);
+      const target = `${url.pathname}${url.search}${url.hash}`;
+      // the resolved path never starts with "//", whatever the context
+      return !target.startsWith('//') && (target === home || target.startsWith(`${home}/`)) ? target : home;
     },
     changeScreen(screen) {
       this.screen = screen;
@@ -124,13 +156,19 @@ export default {
         });
     },
     onSubmit() {
-      fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/otp/verify?token=${this.token}`, {
+      this.invalidCode = false;
+      fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/otp/verify?token=${encodeURIComponent(this.token)}`, {
         method: 'GET',
         credentials: 'include',
       }).then(resp => resp && resp.ok && resp.json())
         .then(data => {
-          if (data.result) {
-            window.location.href=this.getQueryParam('initialUri');
+          // the result is the text "true" or "false"
+          if (data.result === 'true') {
+            window.location.href = this.toPlatformAddress(this.getQueryParam('initialUri'));
+          } else if (data.result === 'false') {
+            this.invalidCode = true;
+            this.token = '';
+            document.getElementById('tokenInput').focus();
           }
         });
     },
